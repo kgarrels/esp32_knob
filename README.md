@@ -11,8 +11,8 @@ ESP32-S3 side. Apps are full-screen pages: **swipe up/down to switch apps**
 - **hello** - "Hello, world!" example that counts knob detents.
 - **QMX+** - tuning dial for a QRP Labs QMX/QMX+ transceiver over CAT on
   USB-C (the knob is USB host via the ESP-IDF USB Host Library; the Arduino
-  TinyUSB host cannot enumerate the QMX: 256-byte descriptor buffer). Last
-  page on purpose, see below.
+  TinyUSB host cannot enumerate the QMX: 256-byte descriptor buffer).
+  See below.
 
 ## gqrx app
 
@@ -55,18 +55,15 @@ tunes with `FA<11 digits>;`.
 
 - Connect the QMX+ to the knob's USB-C with a data cable. As with the PC,
   the plug orientation picks the S3 or the secondary ESP32; flip it if the
-  page keeps saying *no USB device*. Tested working with a QMX+ (the knob
+  page keeps saying *connect the QMX+*. Tested working with a QMX+ (the knob
   runs on its battery; the radio enumerates fine).
-- The page's status line shows USB diagnostics (device count, last USB
-  stack message) because the serial log is gone in host mode.
 - USB host code: ESP-IDF USB Host Library with a small CDC-ACM driver
   (`usb_cdc_host.cpp`). The core's IDF build enables the enumeration filter,
   so an `enum_filter_cb` is required or every device is silently refused.
-- **USB host mode starts the first time the QMX+ page is shown.** From then
-  on the S3's native USB belongs to the host controller: no USB serial log
-  and no flashing over USB until the knob is reset. To flash again, reset or
-  power-cycle the knob without opening the QMX+ page, or hold BOOT while
-  plugging it in.
+- **USB host mode runs only while the QMX+ page is shown.** Meanwhile the
+  S3's native USB belongs to the host controller (no USB serial log, no
+  flashing). Swiping to another page hands the port back to USB-Serial-JTAG,
+  so flashing works again without BOOT.
 
 ## Setup
 

@@ -3,12 +3,15 @@
 #include <Arduino.h>
 
 #include "hal/input.h"
+#include "hal/touch.h"
 #include "hal/knob.h"
 
 namespace core::launcher {
 namespace {
 
 constexpr uint32_t kTickMs = 40;
+constexpr uint32_t kSwipePollMs = 10;
+constexpr int kSwipeMinPx = 40;  // finger travel for a swipe
 constexpr size_t kMaxApps = 8;
 constexpr int kDotSize = 8;
 
@@ -47,6 +50,67 @@ void onTileChanged(lv_event_t *) {
   }
 }
 
+// Swipes are read straight from the touch input: the tileview's own drag
+// scrolling needed long, deliberate drags. Vertical = switch app (tileview
+// scrolling is off, the tile change is animated), horizontal = app's
+// onSwipeX.
+lv_indev_t *touch = nullptr;
+
+void showAppNext(int d) {
+  const size_t idx = active + d;
+  lv_obj_set_tile_id(tileview, 0, idx, LV_ANIM_ON);
+  activate(idx);
+}
+bool touching = false;
+bool handled = false;  // this touch already produced a swipe
+lv_point_t touchStart, touchLast;
+
+void swipe(int vert, int horiz) {
+  handled = true;
+  if (vert < 0 && active + 1 < appCount) showAppNext(+1);
+  else if (vert > 0 && active > 0) showAppNext(-1);
+  else if (horiz && apps[active]->onSwipeX) apps[active]->onSwipeX(horiz);
+}
+
+
+void pollSwipe(lv_timer_t *) {
+  if (!touch) {
+    for (lv_indev_t *i = lv_indev_get_next(nullptr); i; i = lv_indev_get_next(i))
+      if (lv_indev_get_type(i) == LV_INDEV_TYPE_POINTER) touch = i;
+    if (!touch) return;
+  }
+  const bool pressed = touch->proc.state == LV_INDEV_STATE_PRESSED;
+  lv_point_t p;
+  lv_indev_get_point(touch, &p);
+  if (pressed && !touching) {
+    touchStart = p;
+    handled = false;
+  }
+
+  // The controller's own gesture recognition (works for quick flicks whose
+  // coordinate stream is sparse). Finger up = next app.
+  switch (touch::takeGesture()) {
+    case touch::Gesture::Up: if (!handled) swipe(-1, 0); break;
+    case touch::Gesture::Down: if (!handled) swipe(+1, 0); break;
+    case touch::Gesture::Left: if (!handled) swipe(0, -1); break;
+    case touch::Gesture::Right: if (!handled) swipe(0, +1); break;
+    default: break;
+  }
+
+  if (pressed) {
+    touching = true;
+    touchLast = p;
+    return;
+  }
+  if (!touching) return;
+  touching = false;
+  const int dx = touchLast.x - touchStart.x;
+  const int dy = touchLast.y - touchStart.y;
+  if (handled) return;
+  if (abs(dy) >= kSwipeMinPx && abs(dy) > abs(dx)) swipe(dy < 0 ? -1 : +1, 0);
+  else if (abs(dx) >= kSwipeMinPx && abs(dx) > abs(dy)) swipe(0, dx > 0 ? +1 : -1);
+}
+
 void tick(lv_timer_t *) {
   const App *app = apps[active];
   int32_t slow, fast;
@@ -80,6 +144,7 @@ void begin(const App *const *list, size_t count) {
     lv_obj_clear_flag(page, LV_OBJ_FLAG_SCROLLABLE);
     apps[i]->create(page);
   }
+  lv_obj_clear_flag(tileview, LV_OBJ_FLAG_SCROLLABLE);  // see pollSwipe()
 
   // Page indicator on the right edge, on the top layer so it doesn't scroll.
   const int top = -(static_cast<int>(appCount) * (kDotSize + 6)) / 2;
@@ -99,6 +164,7 @@ void begin(const App *const *list, size_t count) {
   updateDots();
   if (apps[0]->onShow) apps[0]->onShow();
   lv_timer_create(tick, kTickMs, nullptr);
+  lv_timer_create(pollSwipe, kSwipePollMs, nullptr);
 }
 
 }  // namespace core::launcher

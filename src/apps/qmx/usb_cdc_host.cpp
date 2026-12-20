@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "esp_log.h"
+#include "esp_private/usb_phy.h"
 #include "usb/usb_helpers.h"
 #include "usb/usb_host.h"
 
@@ -38,6 +39,11 @@ usb_transfer_t *ctrlXfer[2] = {};
 volatile bool portOpen = false;
 volatile bool closing = false;
 
+// Shutdown (end()): the tasks exit when `stopping` is set and signal `exited`.
+volatile bool stopping = false;
+SemaphoreHandle_t exited = nullptr;
+usb_phy_handle_t jtagPhy = nullptr;  // PHY handed back to USB-Serial-JTAG
+
 void setDetail(const char *msg) {
   portENTER_CRITICAL(&infoLock);
   strlcpy(st.detail, msg, sizeof(st.detail));
@@ -52,7 +58,7 @@ void setOpen(bool open) {
   portEXIT_CRITICAL(&infoLock);
 }
 
-// Keep the last log line from the USB stack for the screen.
+// Watch the USB stack's log for failed enumerations (see clientTask()).
 vprintf_like_t prevLog = nullptr;
 volatile uint32_t enumFailAt = 0;  // millis() of the last enumeration failure
 int captureLog(const char *fmt, va_list args) {
@@ -61,24 +67,8 @@ int captureLog(const char *fmt, va_list args) {
   va_copy(copy, args);
   vsnprintf(line, sizeof(line), fmt, copy);
   va_end(copy);
-  if (strstr(line, "USB") || strstr(line, "usb") || strstr(line, "HUB") || strstr(line, "ENUM") ||
-      strstr(line, "HCD") || strstr(line, "Enum") || strstr(line, "Hub")) {
-    // Drop the "E (1234) " prefix and colour codes.
-    const char *p = line;
-    if (*p == 0x1b) p = strchr(p, 'm') ? strchr(p, 'm') + 1 : p;
-    const char *paren = strchr(p, ')');
-    if (paren && paren - p < 20) p = paren + 2;
-    char clean[72];
-    size_t n = 0;
-    for (; *p && n < sizeof(clean) - 1; ++p)
-      if (*p != '\n' && *p != '\r' && *p != 0x1b) clean[n++] = *p;
-    clean[n] = '\0';
-    if ((strstr(clean, "ENUM") || strstr(clean, "Enum")) && strstr(clean, "fail"))
-      enumFailAt = millis() | 1;
-    portENTER_CRITICAL(&infoLock);
-    strlcpy(st.log, clean, sizeof(st.log));
-    portEXIT_CRITICAL(&infoLock);
-  }
+  if ((strstr(line, "ENUM") || strstr(line, "Enum")) && strstr(line, "fail"))
+    enumFailAt = millis() | 1;
   return prevLog ? prevLog(fmt, args) : 0;
 }
 
@@ -248,17 +238,31 @@ bool enumFilter(const usb_device_desc_t *, uint8_t *bConfigurationValue) {
 #endif
 
 void daemonTask(void *) {
+  bool freed = false;
   for (;;) {
     uint32_t flags = 0;
-    usb_host_lib_handle_events(portMAX_DELAY, &flags);
+    usb_host_lib_handle_events(pdMS_TO_TICKS(100), &flags);
+    if (!stopping) continue;
+    // Shutdown: once the client is gone, free the devices and wait until
+    // the library reports everything released.
+    if (flags & USB_HOST_LIB_EVENT_FLAGS_NO_CLIENTS) freed = false;
+    if (!client && !freed) {
+      usb_host_device_free_all();
+      freed = true;
+    }
+    if (!client && (flags & USB_HOST_LIB_EVENT_FLAGS_ALL_FREE)) break;
+    usb_host_lib_info_t li = {};
+    if (!client && usb_host_lib_info(&li) == ESP_OK && li.num_devices == 0) break;
   }
+  xSemaphoreGive(exited);
+  vTaskDelete(nullptr);
 }
 
 void clientTask(void *) {
   // Devices that enumerated before the client was registered produce no
   // NEW_DEV event: pick them up here. Retry for a while, the first
   // enumeration may still be running.
-  for (int tries = 0; tries < 20 && !dev; ++tries) {
+  for (int tries = 0; tries < 20 && !dev && !stopping; ++tries) {
     uint8_t addrs[8];
     int n = 0;
     if (usb_host_device_addr_list_fill(sizeof(addrs), addrs, &n) == ESP_OK)
@@ -269,31 +273,57 @@ void clientTask(void *) {
   // A failed enumeration (often "check short dev desc" right after plugging
   // in, while the contacts bounce) is not retried by IDF: the device just sits
   // there. Power-cycle the root port to make it enumerate again.
-  for (;;) {
+  while (!stopping) {
     usb_host_client_handle_events(client, pdMS_TO_TICKS(250));
+    if (stopping) break;
     const uint32_t failed = enumFailAt;
     if (!dev && failed && millis() - failed > 1000) {
       enumFailAt = 0;
-      portENTER_CRITICAL(&infoLock);
-      ++st.retries;
-      portEXIT_CRITICAL(&infoLock);
       usb_host_lib_set_root_port_power(false);
       vTaskDelay(pdMS_TO_TICKS(200));
       usb_host_lib_set_root_port_power(true);
     }
   }
+
+  // Shutdown: close the port, free the transfers, leave the library.
+  xSemaphoreTake(txMutex, portMAX_DELAY);  // no write() in flight
+  closeDevice();
+  usb_host_transfer_free(inXfer);
+  usb_host_transfer_free(outXfer);
+  for (auto &x : ctrlXfer) usb_host_transfer_free(x), x = nullptr;
+  inXfer = outXfer = nullptr;
+  xSemaphoreGive(txMutex);
+  usb_host_client_deregister(client);
+  client = nullptr;
+  xSemaphoreGive(exited);
+  vTaskDelete(nullptr);
 }
 
 }  // namespace
 
 bool begin() {
   if (client) return true;
-  rxStream = xStreamBufferCreate(kRxStreamSize, 1);
-  txDone = xSemaphoreCreateBinary();
-  txMutex = xSemaphoreCreateMutex();
-
-  prevLog = esp_log_set_vprintf(captureLog);
-  esp_log_level_set("*", ESP_LOG_INFO);
+  if (!rxStream) {
+    rxStream = xStreamBufferCreate(kRxStreamSize, 1);
+    txDone = xSemaphoreCreateBinary();
+    txMutex = xSemaphoreCreateMutex();
+    exited = xSemaphoreCreateCounting(2, 0);
+    prevLog = esp_log_set_vprintf(captureLog);
+  }
+  stopping = false;
+  enumFailAt = 0;
+  {
+    portENTER_CRITICAL(&infoLock);
+    st = Info{};
+    portEXIT_CRITICAL(&infoLock);
+  }
+  Serial.println("[usbcdc] USB host on: USB serial log/flashing off");
+  Serial.flush();
+  delay(20);
+  if (jtagPhy) {  // take the PHY back from USB-Serial-JTAG
+    usb_del_phy(jtagPhy);
+    jtagPhy = nullptr;
+  }
   usb_host_config_t hc = {};
   hc.intr_flags = ESP_INTR_FLAG_LEVEL1;
 #if CONFIG_USB_HOST_ENABLE_ENUM_FILTER_CALLBACK
@@ -323,13 +353,30 @@ bool begin() {
   return true;
 }
 
+void end() {
+  if (!client) return;
+  stopping = true;
+  usb_host_client_unblock(client);
+  // Client task first (it deregisters), then the daemon (frees devices).
+  if (xSemaphoreTake(exited, pdMS_TO_TICKS(2000)) != pdTRUE) setDetail("client stop timeout");
+  usb_host_lib_unblock();
+  if (xSemaphoreTake(exited, pdMS_TO_TICKS(2000)) != pdTRUE) setDetail("daemon stop timeout");
+  if (usb_host_uninstall() != ESP_OK) setDetail("usb_host_uninstall failed");
+
+  // Hand the internal PHY back to USB-Serial-JTAG: serial log and flashing
+  // over USB work again.
+  usb_phy_config_t pc = {};
+  pc.controller = USB_PHY_CTRL_SERIAL_JTAG;
+  pc.target = USB_PHY_TARGET_INT;
+  if (usb_new_phy(&pc, &jtagPhy) != ESP_OK) jtagPhy = nullptr;
+  xStreamBufferReset(rxStream);
+  Serial.println("[usbcdc] USB host off: USB serial back");
+}
+
 Info info() {
-  usb_host_lib_info_t li = {};
-  const bool haveInfo = client && usb_host_lib_info(&li) == ESP_OK;
   portENTER_CRITICAL(&infoLock);
   Info i = st;
   portEXIT_CRITICAL(&infoLock);
-  if (haveInfo) i.devices = li.num_devices;
   return i;
 }
 
@@ -342,6 +389,10 @@ bool write(const uint8_t *buf, size_t len, uint32_t timeoutMs) {
   if (!portOpen || len == 0 || len > kOutBufSize) return false;
   xSemaphoreTake(txMutex, portMAX_DELAY);
   bool ok = false;
+  if (!outXfer || !portOpen) {
+    xSemaphoreGive(txMutex);
+    return false;
+  }
   xSemaphoreTake(txDone, 0);  // clear a stale completion
   memcpy(outXfer->data_buffer, buf, len);
   outXfer->num_bytes = len;

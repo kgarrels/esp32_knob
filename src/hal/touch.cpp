@@ -8,7 +8,7 @@
 namespace touch {
 namespace {
 
-constexpr uint8_t kRegFingerNum = 0x02;   // followed by XposH, XposL, YposH, YposL
+constexpr uint8_t kRegGesture = 0x01;     // followed by FingerNum, XposH, XposL, YposH, YposL
 constexpr uint8_t kRegChipId = 0xA7;
 constexpr uint8_t kRegDisAutoSleep = 0xFE;
 
@@ -28,7 +28,16 @@ bool readRegs(uint8_t reg, uint8_t *buf, size_t len) {
   return true;
 }
 
+uint8_t lastRawGesture = 0;
+volatile Gesture pending = Gesture::None;
+
 }  // namespace
+
+Gesture takeGesture() {
+  const Gesture g = pending;
+  pending = Gesture::None;
+  return g;
+}
 
 bool begin() {
   pinMode(PIN_TOUCH_INT, INPUT_PULLUP);
@@ -51,8 +60,21 @@ bool begin() {
 }
 
 bool read(int16_t &x, int16_t &y) {
-  uint8_t d[5];
-  if (!readRegs(kRegFingerNum, d, sizeof(d))) return false;
+  uint8_t g[6];
+  if (!readRegs(kRegGesture, g, sizeof(g))) return false;
+  // Gesture register latches the last gesture; report each new one once.
+  // Raw frame is rotated 180 degrees: raw up = display down, etc.
+  if (g[0] != lastRawGesture) {
+    lastRawGesture = g[0];
+    switch (g[0]) {
+      case 0x01: pending = Gesture::Down; break;
+      case 0x02: pending = Gesture::Up; break;
+      case 0x03: pending = Gesture::Right; break;
+      case 0x04: pending = Gesture::Left; break;
+      default: break;
+    }
+  }
+  const uint8_t *d = g + 1;
   if ((d[0] & 0x0F) == 0) return false;
 
   const int16_t rawX = ((d[1] & 0x0F) << 8) | d[2];

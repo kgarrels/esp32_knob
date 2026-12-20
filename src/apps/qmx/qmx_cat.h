@@ -11,9 +11,9 @@
 //   IF;              -> IF<11-digit freq>...<tx><mode>...;  (polled)
 //   FA<freq>;        set VFO A, no reply
 //
-// The USB host is started by begin(). From then on the S3's native USB port
-// belongs to the host controller: the USB serial log and flashing over USB
-// stop until the next reset (to flash again, hold BOOT while plugging in).
+// The USB host runs only while the QMX page is shown (setActive). Meanwhile
+// the S3's native USB belongs to the host controller: no USB serial log and
+// no flashing over USB until the page is left.
 namespace apps::qmx::cat {
 
 enum class Link : uint8_t {
@@ -31,21 +31,14 @@ struct Status {
   char mode[8] = "";
   int smeterDb = -1;        // SM; reply, -1 = none yet
 
-  // USB diagnostics, shown on screen (the serial log is gone in host mode).
-  bool usbSeen = false;     // a device answered on the bus (maybe not enumerated)
-  bool usbMounted = false;  // a device finished enumeration
-  uint16_t vid = 0, pid = 0;
-  uint32_t rxBytes = 0;     // bytes received from the CDC port
-  uint32_t polls = 0;       // IF; commands sent
-  char detail[40] = "";     // last USB problem
-  char log[72] = "";        // last USB-stack log line
-  int devices = 0;
-  int retries = 0;
-  uint32_t catErrors = 0;   // "?;" replies
 };
 
-// Starts USB host mode and the CAT task. Safe to call more than once.
+// Starts the CAT task (USB host stays off). Safe to call more than once.
 void begin();
+
+// Turns USB host mode on (page shown) or off (page hidden). While off the
+// S3's USB is back to USB-Serial-JTAG: serial log and flashing work.
+void setActive(bool on);
 
 // Queue a retune by `steps` * `stepHz`, snapped to the step grid in the
 // direction of travel (all digits below the step become zero).

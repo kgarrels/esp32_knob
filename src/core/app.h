@@ -24,6 +24,10 @@ struct App {
 
   // Called every few tens of ms while the app is visible.
   void (*tick)();
+
+  // Horizontal swipe on the page: -1 = left, +1 = right. (Vertical swipes
+  // switch apps.)
+  void (*onSwipeX)(int dir) = nullptr;
 };
 
 }  // namespace core

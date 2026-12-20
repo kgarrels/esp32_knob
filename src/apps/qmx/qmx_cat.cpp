@@ -4,6 +4,7 @@
 #include <freertos/FreeRTOS.h>
 
 #include <atomic>
+#include <freertos/queue.h>
 #include <freertos/semphr.h>
 #include <freertos/task.h>
 
@@ -102,8 +103,6 @@ void handleMessage() {
     st.smeterDb = atoi(msg + 2);
   } else if (msgLen >= 1 && msg[0] == '?') {
     ifOutstanding = false;  // error reply; try again with the next poll
-    Lock l;
-    ++st.catErrors;
   }
   msgLen = 0;
 }
@@ -112,10 +111,6 @@ void readReplies() {
   uint8_t buf[64];
   size_t n;
   while ((n = usbcdc::read(buf, sizeof(buf))) > 0) {
-    {
-      Lock l;
-      st.rxBytes += n;
-    }
     for (size_t i = 0; i < n; ++i) {
       const char c = static_cast<char>(buf[i]);
       if (c == ';') {
@@ -161,22 +156,10 @@ void sendSteps() {
 }
 
 void run(void *) {
-  usbcdc::begin();
   bool wasMounted = false;
 
   for (;;) {
     const usbcdc::Info u = usbcdc::info();
-    {
-      Lock l;
-      st.usbSeen = u.deviceSeen;
-      st.usbMounted = u.deviceSeen;
-      st.vid = u.vid;
-      st.pid = u.pid;
-      strlcpy(st.detail, u.detail, sizeof(st.detail));
-      strlcpy(st.log, u.log, sizeof(st.log));
-      st.devices = u.devices;
-      st.retries = u.retries;
-    }
     const bool mounted = u.open;
     if (mounted != wasMounted) {
       wasMounted = mounted;
@@ -212,10 +195,6 @@ void run(void *) {
     }
     if (!ifOutstanding && now - lastPoll >= kPollMs) {
       send("IF;SM;");
-      {
-        Lock l;
-        ++st.polls;
-      }
       ifOutstanding = true;
       ifSentAt = lastPoll = now;
     }
@@ -233,9 +212,30 @@ void begin() {
   if (task) return;
   mutex = xSemaphoreCreateMutex();
   st.link = Link::NoDevice;
-  Serial.println("[qmx] starting USB host: USB serial log/flashing stop until reset");
-  Serial.flush();
   xTaskCreatePinnedToCore(run, "qmx", 6144, nullptr, 2, &task, 0);
+}
+
+// USB host start/stop can take a few hundred ms: run it off the UI thread,
+// in order, on a small worker task.
+QueueHandle_t activeQueue = nullptr;
+
+void activeTask(void *) {
+  for (;;) {
+    bool on;
+    xQueueReceive(activeQueue, &on, portMAX_DELAY);
+    bool next;
+    while (xQueueReceive(activeQueue, &next, 0) == pdTRUE) on = next;  // keep the latest
+    if (on) usbcdc::begin();
+    else usbcdc::end();
+  }
+}
+
+void setActive(bool on) {
+  if (!activeQueue) {
+    activeQueue = xQueueCreate(4, sizeof(bool));
+    xTaskCreatePinnedToCore(activeTask, "qmxusb", 4096, nullptr, 3, nullptr, 0);
+  }
+  xQueueSend(activeQueue, &on, 0);
 }
 
 void bandStep(int dir) {

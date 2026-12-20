@@ -19,14 +19,15 @@ struct Info {
   bool deviceSeen = false;  // some device enumerated since begin()
   bool open = false;        // CDC port open and usable
   uint16_t vid = 0, pid = 0;
-  char detail[40] = "";     // last problem, for the screen
-  char log[72] = "";        // last USB-stack log line (host mode hides the serial log)
-  int devices = 0;          // devices enumerated by the USB Host Library
-  int retries = 0;          // root-port power cycles after failed enumerations
+  char detail[40] = "";     // last problem
 };
 
 // Installs the USB host (takes over the S3's USB PHY). Idempotent.
 bool begin();
+
+// Stops the USB host and hands the PHY back to USB-Serial-JTAG (serial log
+// and flashing over USB work again). begin() can be called again later.
+void end();
 
 Info info();
 
