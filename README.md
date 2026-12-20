@@ -101,6 +101,7 @@ PlatformIO downloads the ESP32 toolchain into `~/.platformio` on the first build
 | `pixi run upload` | Flash over USB |
 | `pixi run monitor` | Serial monitor (115200) |
 | `pixi run flash` | Upload, then open the monitor |
+| `pixi run size` | Build, then print the size map by component (`scripts/mapsize.py`) |
 | `pixi run clean` | Remove build output |
 | `pixi run compiledb` | Generate `compile_commands.json` for clangd |
 

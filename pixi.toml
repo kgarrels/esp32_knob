@@ -16,6 +16,8 @@ build-debug = "pio run -e knob-debug"
 upload = "pio run -e knob -t upload"
 monitor = "pio device monitor"
 flash = { depends-on = ["upload", "monitor"] }
+# Size map by component from the linker map (scripts/mapsize.py)
+size = { cmd = "python scripts/mapsize.py .pio/build/knob/firmware.map", depends-on = ["build"] }
 clean = "pio run -t clean"
 compiledb = "pio run -e knob -t compiledb"
 # PlatformIO Core for the VS Code extension (it rejects conda Pythons)

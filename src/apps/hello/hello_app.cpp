@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 
+#include "core/ui.h"
 #include "hal/battery.h"
 #include "hal/haptics.h"
 
@@ -47,11 +48,11 @@ void updateBattery() {
   const int pc = battery::percent();
   lv_bar_set_value(batBar, pc, LV_ANIM_OFF);
   const lv_palette_t pal = pc > 40 ? LV_PALETTE_GREEN : pc > 15 ? LV_PALETTE_AMBER : LV_PALETTE_RED;
-  lv_obj_set_style_bg_color(batBar, lv_palette_main(pal), LV_PART_INDICATOR);
+  core::ui::setBgColor(batBar, lv_palette_main(pal), LV_PART_INDICATOR);
   const uint32_t mv = battery::milliVolts();
-  lv_label_set_text_fmt(batLabel, LV_SYMBOL_BATTERY_FULL " %d %%  %lu.%02lu V", pc,
-                        static_cast<unsigned long>(mv / 1000),
-                        static_cast<unsigned long>((mv % 1000) / 10));
+  core::ui::setTextFmt(batLabel, LV_SYMBOL_BATTERY_FULL " %d %%  %lu.%02lu V", pc,
+                       static_cast<unsigned long>(mv / 1000),
+                       static_cast<unsigned long>((mv % 1000) / 10));
 }
 
 void tick() {

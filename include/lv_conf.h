@@ -6,9 +6,10 @@
 
 #include <stdint.h>
 
-/* Color: RGB565 in native byte order; Arduino_GFX converts for the bus */
+/* Color: RGB565, byte-swapped so LVGL renders in the panel's big-endian bus
+ * order and the flush can DMA the draw buffer as is (display.cpp). */
 #define LV_COLOR_DEPTH 16
-#define LV_COLOR_16_SWAP 0
+#define LV_COLOR_16_SWAP 1
 
 /* Memory: use the C heap (PSRAM-backed via the Arduino allocator) */
 #define LV_MEM_CUSTOM 1
@@ -41,6 +42,40 @@
 #define LV_FONT_MONTSERRAT_40 1
 #define LV_FONT_MONTSERRAT_48 1
 #define LV_FONT_DEFAULT &lv_font_montserrat_20
+
+/* Widgets: only what the apps use (obj, label, arc, bar, tileview). Every
+ * enabled widget is linked in through the default theme even when unused. */
+#define LV_USE_BTN 0
+#define LV_USE_BTNMATRIX 0
+#define LV_USE_CANVAS 0
+#define LV_USE_CHECKBOX 0
+#define LV_USE_DROPDOWN 0
+#define LV_USE_IMG 1
+#define LV_USE_LINE 0
+#define LV_USE_ROLLER 0
+#define LV_USE_SLIDER 0
+#define LV_USE_SWITCH 0
+#define LV_USE_TEXTAREA 0
+#define LV_USE_TABLE 0
+#define LV_USE_ANIMIMG 0
+#define LV_USE_CALENDAR 0
+#define LV_USE_CHART 0
+#define LV_USE_COLORWHEEL 0
+#define LV_USE_IMGBTN 0
+#define LV_USE_KEYBOARD 0
+#define LV_USE_LED 0
+#define LV_USE_LIST 0
+#define LV_USE_MENU 0
+#define LV_USE_METER 0
+#define LV_USE_MSGBOX 0
+#define LV_USE_SPAN 0
+#define LV_USE_SPINBOX 0
+#define LV_USE_SPINNER 0
+#define LV_USE_TABVIEW 0
+#define LV_USE_WIN 0
+#define LV_USE_GRID 0
+#define LV_USE_THEME_BASIC 0
+#define LV_USE_THEME_MONO 0
 
 /* Theme */
 #define LV_USE_THEME_DEFAULT 1

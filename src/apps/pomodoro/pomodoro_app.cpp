@@ -3,11 +3,14 @@
 #include <Arduino.h>
 #include <Preferences.h>
 
+#include "core/ui.h"
 #include "hal/display.h"
 #include "hal/haptics.h"
 
 namespace apps::pomodoro {
 namespace {
+
+namespace ui = core::ui;
 
 constexpr int kDefaultFocusMin = 25;
 constexpr int kDefaultBreakMin = 5;
@@ -55,43 +58,42 @@ uint32_t remaining() {
   return left > 0 ? static_cast<uint32_t>(left) : 0;
 }
 
+// Runs every tick (40 ms) while shown: the ui:: setters only touch what
+// changed, so an idle page is not redrawn (the ring alone covers the screen).
 void render() {
   const uint32_t left = remaining();
   const uint32_t secs = (left + 999) / 1000;  // round up: show 25:00 at start
-  lv_label_set_text_fmt(timeLabel, "%02lu:%02lu", static_cast<unsigned long>(secs / 60),
-                        static_cast<unsigned long>(secs % 60));
+  ui::setTextFmt(timeLabel, "%02lu:%02lu", static_cast<unsigned long>(secs / 60),
+                 static_cast<unsigned long>(secs % 60));
 
-  lv_label_set_text(phaseLabel, phase == kFocus ? "FOCUS" : "BREAK");
-  lv_obj_set_style_text_color(phaseLabel, phaseColor(phase), 0);
+  ui::setText(phaseLabel, phase == kFocus ? "FOCUS" : "BREAK");
+  ui::setTextColor(phaseLabel, phaseColor(phase));
 
   const uint32_t total = phaseMs(phase);
   lv_arc_set_value(ring, total ? static_cast<int16_t>((uint64_t)left * 1000 / total) : 0);
-  lv_obj_set_style_arc_color(ring, phaseColor(phase), LV_PART_INDICATOR);
+  ui::setArcColor(ring, phaseColor(phase), LV_PART_INDICATOR);
 
   switch (state) {
-    case kIdle: lv_label_set_text(hintLabel, "tap to start"); break;
-    case kRunning: lv_label_set_text(hintLabel, "tap to pause"); break;
-    case kPaused: lv_label_set_text(hintLabel, "paused - hold to reset"); break;
+    case kIdle: ui::setText(hintLabel, "tap to start"); break;
+    case kRunning: ui::setText(hintLabel, "tap to pause"); break;
+    case kPaused: ui::setText(hintLabel, "paused - hold to reset"); break;
     case kAlarm:
-      lv_label_set_text(hintLabel, phase == kFocus ? "focus done - tap for break"
-                                                   : "break over - tap to focus");
+      ui::setText(hintLabel, phase == kFocus ? "focus done - tap for break"
+                                             : "break over - tap to focus");
       break;
   }
-  lv_obj_set_style_text_color(timeLabel,
-                              state == kAlarm ? phaseColor(phase)
+  ui::setTextColor(timeLabel, state == kAlarm     ? phaseColor(phase)
                               : state == kRunning ? lv_color_white()
-                                                  : lv_palette_main(LV_PALETTE_GREY),
-                              0);
+                                                  : lv_palette_main(LV_PALETTE_GREY));
 
-  lv_label_set_text_fmt(countLabel, "done: %d", focusDone);
+  ui::setTextFmt(countLabel, "done: %d", focusDone);
 
   const bool stopped = state == kIdle || state == kPaused;
   for (int p = 0; p < 2; ++p) {
-    lv_label_set_text_fmt(lenLabels[p], "%s %d", p == kFocus ? "Focus" : "Break", minutes[p]);
+    ui::setTextFmt(lenLabels[p], "%s %d", p == kFocus ? "Focus" : "Break", minutes[p]);
     const bool sel = stopped && editing == p;
-    lv_obj_set_style_border_width(lenLabels[p], sel ? 2 : 0, 0);
-    lv_obj_set_style_text_color(lenLabels[p], sel ? lv_color_white()
-                                                  : lv_palette_main(LV_PALETTE_GREY), 0);
+    ui::setBorderWidth(lenLabels[p], sel ? 2 : 0);
+    ui::setTextColor(lenLabels[p], sel ? lv_color_white() : lv_palette_main(LV_PALETTE_GREY));
   }
 }
 

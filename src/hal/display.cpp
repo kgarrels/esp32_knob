@@ -25,7 +25,9 @@ lv_disp_drv_t dispDrv;
 void flushCb(lv_disp_drv_t *drv, const lv_area_t *area, lv_color_t *pixels) {
   const uint32_t w = area->x2 - area->x1 + 1;
   const uint32_t h = area->y2 - area->y1 + 1;
-  gfx->draw16bitRGBBitmap(area->x1, area->y1, reinterpret_cast<uint16_t *>(pixels), w, h);
+  // LV_COLOR_16_SWAP=1: pixels are already big-endian, so the bus sends the
+  // draw buffer directly instead of byte-swapping it into a bounce buffer.
+  gfx->draw16bitBeRGBBitmap(area->x1, area->y1, reinterpret_cast<uint16_t *>(pixels), w, h);
   lv_disp_flush_ready(drv);
 }
 

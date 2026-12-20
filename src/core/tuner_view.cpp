@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <math.h>
 
+#include "core/ui.h"
 #include "hal/haptics.h"
 
 namespace core {
@@ -50,8 +51,8 @@ void TunerView::renderFreq() {
   char buf[24];
   formatFreq(buf, sizeof(buf), freq_);
   const int len = strlen(buf);
-  lv_obj_set_style_text_font(freqRow_, len > 11 ? &lv_font_montserrat_40 : &lv_font_montserrat_48,
-                             0);
+  // Inherited by all 13 digit labels and relayouts the row: only on change.
+  ui::setTextFont(freqRow_, len > 11 ? &lv_font_montserrat_40 : &lv_font_montserrat_48);
   const int selPower = powerOf(step_);
   int32_t base = 1;
   for (int i = 0; i < selPower; ++i) base *= 10;
@@ -64,20 +65,20 @@ void TunerView::renderFreq() {
     const int idx = len - (kFreqChars - slot);
     lv_obj_t *c = freqChars_[slot];
     if (idx < 0) {
-      lv_obj_add_flag(c, LV_OBJ_FLAG_HIDDEN);
+      ui::setHidden(c, true);
       charPower_[slot] = -1;
       continue;
     }
-    lv_obj_clear_flag(c, LV_OBJ_FLAG_HIDDEN);
+    ui::setHidden(c, false);
     const char text[2] = {buf[idx], '\0'};
-    lv_label_set_text(c, text);
+    ui::setText(c, text);  // most digits stay the same while tuning
     const bool digit = buf[idx] != '.';
     charPower_[slot] = digit ? power++ : -1;
     const bool sel = false;  // digit selection removed (fixed step)
     (void)selPower;
-    lv_obj_set_style_text_color(c, sel ? selColor : normal, 0);
-    lv_obj_set_style_border_color(c, selColor, 0);
-    lv_obj_set_style_border_width(c, sel ? 3 : 0, 0);
+    ui::setTextColor(c, sel ? selColor : normal);
+    ui::setBorderColor(c, selColor);
+    ui::setBorderWidth(c, sel ? 3 : 0);
   }
 }
 
@@ -114,18 +115,19 @@ void TunerView::setMode(const char *mode) {
   const char *m = (mode && mode[0]) ? mode : "";
   if (strcmp(m, mode_) == 0) return;
   strlcpy(mode_, m, sizeof(mode_));
-  lv_label_set_text(modeLabel_, m[0] ? m : "--");
+  ui::setText(modeLabel_, m[0] ? m : "--");
   lv_obj_set_style_bg_color(modeLabel_, m[0] ? modeColor(m) : lv_palette_darken(LV_PALETTE_GREY, 3),
                             0);
 }
 
 void TunerView::setUnitLine(const char *text) {
-  if (strcmp(lv_label_get_text(unitLabel_), text) != 0) lv_label_set_text(unitLabel_, text);
+  ui::setText(unitLabel_, text);
 }
 
 void TunerView::setStatus(const char *text, lv_color_t color) {
-  if (strcmp(lv_label_get_text(statusLabel_), text) != 0) lv_label_set_text(statusLabel_, text);
-  lv_obj_set_style_text_color(statusLabel_, color, 0);
+  // Called every tick: unchanged values must not invalidate the label.
+  ui::setText(statusLabel_, text);
+  ui::setTextColor(statusLabel_, color);
 }
 
 void TunerView::setMeter(int value, const char *text) {
@@ -153,22 +155,21 @@ void TunerView::setMeter(int value, const char *text) {
   }
   // Same colour as the bar.
   if (value >= 0)
-    lv_obj_set_style_bg_color(
-        peakMark_, lv_palette_main(value > 64 ? LV_PALETTE_RED : LV_PALETTE_GREEN), 0);
+    ui::setBgColor(peakMark_, lv_palette_main(value > 64 ? LV_PALETTE_RED : LV_PALETTE_GREEN));
   if (value == meter_ && (value < 0 || strcmp(lv_label_get_text(meterLabel_), text) == 0)) return;
   meter_ = value;
   if (value < 0) {
-    lv_obj_add_flag(meterBar_, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_flag(meterLabel_, LV_OBJ_FLAG_HIDDEN);
+    ui::setHidden(meterBar_, true);
+    ui::setHidden(meterLabel_, true);
     return;
   }
-  lv_obj_clear_flag(meterBar_, LV_OBJ_FLAG_HIDDEN);
-  lv_obj_clear_flag(meterLabel_, LV_OBJ_FLAG_HIDDEN);
+  ui::setHidden(meterBar_, false);
+  ui::setHidden(meterLabel_, false);
   lv_bar_set_value(meterBar_, value, LV_ANIM_OFF);
-  lv_obj_set_style_bg_color(meterBar_,
-                            lv_palette_main(value > 64 ? LV_PALETTE_RED : LV_PALETTE_GREEN),  // > S9 (54 of 84 dB)
-                            LV_PART_INDICATOR);
-  lv_label_set_text(meterLabel_, text ? text : "");
+  ui::setBgColor(meterBar_,
+                 lv_palette_main(value > 64 ? LV_PALETTE_RED : LV_PALETTE_GREEN),  // > S9 (54 of 84 dB)
+                 LV_PART_INDICATOR);
+  ui::setText(meterLabel_, text ? text : "");
 }
 
 void TunerView::knobFeedback(int32_t detents) {
