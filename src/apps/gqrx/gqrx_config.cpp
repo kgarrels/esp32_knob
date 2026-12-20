@@ -33,7 +33,7 @@ void begin() {
   current.host = SECRET_GQRX_HOST;
   current.port = SECRET_GQRX_PORT;
   freq = prefs.getLong64("freq", kDefaultFreqHz);
-  prefs.remove("step");  // left over from the selectable tuning step
+  if (prefs.isKey("step")) prefs.remove("step");  // left over from the selectable tuning step
   Serial.printf("[gqrx] host %s:%u, last freq %lld\n", current.host.c_str(), current.port, freq);
 }
 
