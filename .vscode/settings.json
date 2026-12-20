@@ -1,0 +1,27 @@
+{
+  // PlatformIO IDE: use the project's PlatformIO Core in .pio-core/
+  // (created from the pixi Python by `pixi run setup-vscode`, which also
+  // writes the absolute path below - the extension does no ${workspaceFolder}
+  // substitution here).
+  "platformio-ide.useBuiltinPIOCore": false,
+  "platformio-ide.useBuiltinPython": false,
+  "platformio-ide.customPATH": "/Users/kai/devel/esp32_knob/.pio-core/bin",
+  "platformio-ide.activateOnlyOnPlatformIOProject": true,
+
+  "python.defaultInterpreterPath": "${workspaceFolder}/.pixi/envs/default/bin/python",
+
+  // IntelliSense: PlatformIO generates c_cpp_properties.json for cpptools
+  "C_Cpp.intelliSenseEngine": "default",
+  "C_Cpp.clang_format_style": "file",
+  "C_Cpp.clang_format_fallbackStyle": "Google",
+
+  "[cpp]": { "editor.defaultFormatter": "ms-vscode.cpptools", "editor.tabSize": 2 },
+  "[c]": { "editor.defaultFormatter": "ms-vscode.cpptools", "editor.tabSize": 2 },
+  "files.associations": { "*.h": "cpp" },
+  "files.trimTrailingWhitespace": true,
+  "files.insertFinalNewline": true,
+
+  "files.exclude": { "**/.pixi": true, "**/.pio-core": true },
+  "search.exclude": { "**/.pio": true, "**/.pixi": true, "**/.pio-core": true },
+  "files.watcherExclude": { "**/.pio/**": true, "**/.pixi/**": true, "**/.pio-core/**": true }
+}

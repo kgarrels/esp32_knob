@@ -1,0 +1,45 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "pixi: build",
+      "type": "shell",
+      "command": "pixi run build",
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": ["$platformio"]
+    },
+    {
+      "label": "pixi: build-debug",
+      "type": "shell",
+      "command": "pixi run build-debug",
+      "group": "build",
+      "problemMatcher": ["$platformio"]
+    },
+    {
+      "label": "pixi: upload",
+      "type": "shell",
+      "command": "pixi run upload",
+      "problemMatcher": ["$platformio"]
+    },
+    {
+      "label": "pixi: monitor",
+      "type": "shell",
+      "command": "pixi run monitor",
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "pixi: flash (upload + monitor)",
+      "type": "shell",
+      "command": "pixi run flash",
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "pixi: clean",
+      "type": "shell",
+      "command": "pixi run clean",
+      "problemMatcher": []
+    }
+  ]
+}
