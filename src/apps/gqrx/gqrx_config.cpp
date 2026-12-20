@@ -19,7 +19,6 @@ Preferences prefs;
 SemaphoreHandle_t mutex = nullptr;
 Settings current;
 int64_t freq = kDefaultFreqHz;
-int32_t step = kDefaultStepHz;
 
 struct Lock {
   Lock() { xSemaphoreTake(mutex, portMAX_DELAY); }
@@ -34,10 +33,8 @@ void begin() {
   current.host = SECRET_GQRX_HOST;
   current.port = SECRET_GQRX_PORT;
   freq = prefs.getLong64("freq", kDefaultFreqHz);
-  step = prefs.getInt("step", kDefaultStepHz);
-  if (step <= 0) step = kDefaultStepHz;
-  Serial.printf("[gqrx] host %s:%u, last freq %lld, step %ld\n", current.host.c_str(), current.port,
-                freq, static_cast<long>(step));
+  prefs.remove("step");  // left over from the selectable tuning step
+  Serial.printf("[gqrx] host %s:%u, last freq %lld\n", current.host.c_str(), current.port, freq);
 }
 
 Settings get() {
@@ -55,18 +52,6 @@ void setLastFreq(int64_t hz) {
   if (hz == freq) return;
   freq = hz;
   prefs.putLong64("freq", hz);
-}
-
-int32_t stepHz() {
-  Lock l;
-  return step;
-}
-
-void setStepHz(int32_t hz) {
-  Lock l;
-  if (hz <= 0 || hz == step) return;
-  step = hz;
-  prefs.putInt("step", hz);
 }
 
 }  // namespace apps::gqrx::config

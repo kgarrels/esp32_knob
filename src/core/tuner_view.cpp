@@ -18,25 +18,7 @@ void formatFreq(char *buf, size_t len, int64_t hz) {
   snprintf(buf, len, "%lld.%03lld.%03lld", mhz, khz, rest);
 }
 
-int powerOf(int32_t stepHz) {
-  int p = 0;
-  while (stepHz >= 10) {
-    stepHz /= 10;
-    ++p;
-  }
-  return p;
-}
-
 }  // namespace
-
-void TunerView::formatStep(char *buf, size_t len, int32_t hz) {
-  if (hz >= 1000000 && hz % 1000000 == 0)
-    snprintf(buf, len, "%ld MHz", static_cast<long>(hz / 1000000));
-  else if (hz >= 1000 && hz % 1000 == 0)
-    snprintf(buf, len, "%ld kHz", static_cast<long>(hz / 1000));
-  else
-    snprintf(buf, len, "%ld Hz", static_cast<long>(hz));
-}
 
 lv_color_t TunerView::modeColor(const char *mode) {
   if (strstr(mode, "FM")) return lv_palette_main(LV_PALETTE_GREEN);
@@ -53,49 +35,20 @@ void TunerView::renderFreq() {
   const int len = strlen(buf);
   // Inherited by all 13 digit labels and relayouts the row: only on change.
   ui::setTextFont(freqRow_, len > 11 ? &lv_font_montserrat_40 : &lv_font_montserrat_48);
-  const int selPower = powerOf(step_);
-  int32_t base = 1;
-  for (int i = 0; i < selPower; ++i) base *= 10;
-  const bool times5 = step_ / base == 5;
-  const lv_color_t selColor = lv_palette_main(times5 ? LV_PALETTE_AMBER : LV_PALETTE_CYAN);
-  const lv_color_t normal = live_ ? lv_color_white() : lv_palette_main(LV_PALETTE_GREY);
+  const lv_color_t color = live_ ? lv_color_white() : lv_palette_main(LV_PALETTE_GREY);
 
-  int power = 0;
   for (int slot = kFreqChars - 1; slot >= 0; --slot) {
     const int idx = len - (kFreqChars - slot);
     lv_obj_t *c = freqChars_[slot];
     if (idx < 0) {
       ui::setHidden(c, true);
-      charPower_[slot] = -1;
       continue;
     }
     ui::setHidden(c, false);
     const char text[2] = {buf[idx], '\0'};
     ui::setText(c, text);  // most digits stay the same while tuning
-    const bool digit = buf[idx] != '.';
-    charPower_[slot] = digit ? power++ : -1;
-    const bool sel = false;  // digit selection removed (fixed step)
-    (void)selPower;
-    ui::setTextColor(c, sel ? selColor : normal);
-    ui::setBorderColor(c, selColor);
-    ui::setBorderWidth(c, sel ? 3 : 0);
+    ui::setTextColor(c, color);
   }
-}
-
-void TunerView::onDigit(lv_event_t *e) {
-  lv_obj_t *label = lv_event_get_target(e);
-  auto *self = static_cast<TunerView *>(lv_obj_get_user_data(label));
-  const int slot = static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
-  const int p = self->charPower_[slot];
-  if (p < 0) return;
-  int32_t base = 1;
-  for (int i = 0; i < p; ++i) base *= 10;
-  int32_t next = base;
-  // Tapping the selected digit toggles 1x / 5x (not on the GHz digit: int32).
-  if (powerOf(self->step_) == p && p < 9) next = (self->step_ == base) ? base * 5 : base;
-  self->setStep(next);
-  if (self->onStepChanged_) self->onStepChanged_(next);
-  haptics::play(haptics::kSharpClick);
 }
 
 void TunerView::setFrequency(int64_t hz, bool live) {
@@ -103,12 +56,6 @@ void TunerView::setFrequency(int64_t hz, bool live) {
   freq_ = hz;
   live_ = live;
   renderFreq();
-}
-
-void TunerView::setStep(int32_t stepHz) {
-  if (stepHz <= 0 || stepHz == step_) return;
-  step_ = stepHz;
-  if (freq_ >= 0) renderFreq();  // else the next setFrequency() draws
 }
 
 void TunerView::setMode(const char *mode) {
@@ -179,11 +126,7 @@ void TunerView::knobFeedback(int32_t detents) {
   lv_arc_set_angles(ring_, ringAngle_, (ringAngle_ + 14) % 360);
 }
 
-void TunerView::create(lv_obj_t *page, const char *title, int32_t stepHz,
-                       StepChangedCb onStepChanged) {
-  step_ = stepHz > 0 ? stepHz : 500;
-  onStepChanged_ = onStepChanged;
-
+void TunerView::create(lv_obj_t *page, const char *title) {
   // Decorative ring; its marker moves with the knob.
   ring_ = lv_arc_create(page);
   lv_obj_set_size(ring_, 344, 344);
@@ -223,9 +166,6 @@ void TunerView::create(lv_obj_t *page, const char *title, int32_t stepHz,
   for (int i = 0; i < kFreqChars; ++i) {
     lv_obj_t *c = lv_label_create(freqRow_);
     lv_label_set_text(c, "0");
-    lv_obj_set_user_data(c, this);
-    lv_obj_set_style_border_side(c, LV_BORDER_SIDE_BOTTOM, 0);
-    lv_obj_set_style_border_width(c, 0, 0);
     freqChars_[i] = c;
   }
 

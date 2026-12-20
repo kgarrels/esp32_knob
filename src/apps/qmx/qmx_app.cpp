@@ -9,10 +9,6 @@
 namespace apps::qmx {
 namespace {
 
-// Fixed tuning: fast turning 1 kHz per detent, slow 100 Hz.
-constexpr int32_t kStepHz = 1000;
-
-
 using cat::Link;
 
 core::TunerView view;
@@ -73,9 +69,8 @@ void refresh() {
 }
 
 void onKnob(int32_t slow, int32_t fast) {
-  const int32_t step = view.step();
-  cat::addSteps(fast, step);
-  cat::addSteps(slow, core::TunerView::fineStep(step));
+  cat::addSteps(fast, core::TunerView::kFastStepHz);
+  cat::addSteps(slow, core::TunerView::kSlowStepHz);
   view.knobFeedback(slow + fast);
 }
 
@@ -89,7 +84,7 @@ void onShow() {
 void onHide() { cat::setActive(false); }
 
 void create(lv_obj_t *page) {
-  view.create(page, "QMX+", kStepHz, nullptr);
+  view.create(page, "QMX+");
 }
 
 }  // namespace

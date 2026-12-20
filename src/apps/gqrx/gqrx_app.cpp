@@ -10,9 +10,6 @@
 namespace apps::gqrx {
 namespace {
 
-// Fixed tuning: fast turning 1 kHz per detent, slow 100 Hz.
-constexpr int32_t kStepHz = 1000;
-
 using client::Link;
 
 core::TunerView view;
@@ -74,9 +71,8 @@ void refresh() {
 }
 
 void onKnob(int32_t slow, int32_t fast) {
-  const int32_t step = view.step();
-  client::addSteps(fast, step);
-  client::addSteps(slow, core::TunerView::fineStep(step));
+  client::addSteps(fast, core::TunerView::kFastStepHz);
+  client::addSteps(slow, core::TunerView::kSlowStepHz);
   view.knobFeedback(slow + fast);
 }
 
@@ -85,7 +81,7 @@ void onShow() { view.invalidate(); }
 void create(lv_obj_t *page) {
   config::begin();
   client::begin();
-  view.create(page, "gqrx", kStepHz, nullptr);
+  view.create(page, "gqrx");
 }
 
 }  // namespace
