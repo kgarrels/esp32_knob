@@ -63,7 +63,7 @@ bool fetch() {
 
   JsonDocument filter;
   for (const char *k : {"hex", "flight", "r", "lat", "lon", "seen_pos", "track", "true_heading", "gs",
-                        "alt_baro", "baro_rate", "geom_rate", "squawk", "dst"})
+                        "alt_baro", "baro_rate", "geom_rate", "squawk", "dst", "t", "nav_altitude_mcp", "dbFlags"})
     filter["ac"][0][k] = true;
   JsonDocument doc;
   const DeserializationError err = deserializeJson(doc, body, DeserializationOption::Filter(filter));
@@ -101,6 +101,10 @@ bool fetch() {
       for (char *c = cs; *c; ++c) *c = toupper(*c);
     }
     strlcpy(p.callsign, cs, sizeof(p.callsign));
+    strlcpy(p.reg, a["r"] | "", sizeof(p.reg));
+    strlcpy(p.type, a["t"] | "", sizeof(p.type));
+    p.selAlt = a["nav_altitude_mcp"] | 0;
+    p.military = (a["dbFlags"] | 0) & 1;
     p.lat = a["lat"];
     p.lon = a["lon"];
     p.posMs = now - static_cast<uint32_t>((a["seen_pos"] | 0.0f) * 1000);
@@ -113,6 +117,7 @@ bool fetch() {
     p.alt = p.hasAlt ? alt.as<int>() : 0;
     p.vs = a["baro_rate"].is<int>() ? a["baro_rate"].as<int>() : (a["geom_rate"] | 0);
     const char *sq = a["squawk"] | "";
+    strlcpy(p.squawk, sq, sizeof(p.squawk));
     p.emergency = !strcmp(sq, "7500") || !strcmp(sq, "7600") || !strcmp(sq, "7700");
   }
 

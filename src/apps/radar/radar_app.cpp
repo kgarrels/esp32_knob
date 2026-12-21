@@ -35,6 +35,8 @@ constexpr lv_opa_t kTraceOpa = 170;  // dim, so the aircraft stand out
 constexpr uint32_t kTrackForgetMs = 60000;  // drop an aircraft not seen this long
 constexpr int kMaxTracks = adsb::kMaxPlanes + 40;
 constexpr float kDeg = M_PI / 180.0f;
+constexpr int kTapRadiusPx = 26;    // how close a tap must land to an aircraft
+constexpr int kTapMaxMovePx = 15;   // more finger travel is a swipe, not a tap
 
 const lv_color_t kGreen = lv_color_hex(0x50FF8C);
 const lv_color_t kRed = lv_color_hex(0xFF5A5A);
@@ -112,6 +114,11 @@ struct Blip {
 lv_obj_t *radar = nullptr;
 lv_obj_t *infoLabel = nullptr;
 lv_obj_t *errLabel = nullptr;
+lv_obj_t *card = nullptr;  // details of the tapped aircraft
+lv_obj_t *cardTitle = nullptr;
+lv_obj_t *cardBody = nullptr;
+char selHex[8] = "";       // tapped aircraft, "" if none
+lv_point_t pressAt{};
 
 adsb::Snapshot snap;
 Blip blips[adsb::kMaxPlanes];
@@ -241,7 +248,7 @@ void placeBlips(bool all) {
         nb.ex = static_cast<lv_coord_t>(lroundf(nb.x + sinf(p.track * kDeg) * vpx));
         nb.ey = static_cast<lv_coord_t>(lroundf(nb.y - cosf(p.track * kDeg) * vpx));
       }
-      nb.box = {static_cast<lv_coord_t>(nb.x - 4), static_cast<lv_coord_t>(nb.y - kLabelH / 2),
+      nb.box = {static_cast<lv_coord_t>(nb.x - 9), static_cast<lv_coord_t>(nb.y - kLabelH / 2),
                 static_cast<lv_coord_t>(nb.x + 8 + kLabelW), static_cast<lv_coord_t>(nb.y + kLabelH / 2)};
       if (moving) grow(nb.box, nb.ex, nb.ey);
       // The trace only changes with a new snapshot or range (all == true).
@@ -380,6 +387,16 @@ void onDraw(lv_event_t *e) {
     const Blip &b = blips[i];
     if (!b.shown) continue;
     const lv_color_t col = b.color;
+    if (selHex[0] && !strcmp(snap.planes[i].hex, selHex)) {  // selection frame
+      lv_draw_rect_dsc_t fd;
+      lv_draw_rect_dsc_init(&fd);
+      fd.bg_opa = LV_OPA_TRANSP;
+      fd.border_color = col;
+      fd.border_width = 2;
+      lv_area_t fr = {static_cast<lv_coord_t>(ox + b.x - 8), static_cast<lv_coord_t>(oy + b.y - 8),
+                      static_cast<lv_coord_t>(ox + b.x + 8), static_cast<lv_coord_t>(oy + b.y + 8)};
+      lv_draw_rect(dc, &fd, &fr);
+    }
     // Trace: each segment in the altitude colour of its newer end, the last
     // one up to where the aircraft is now.
     if (b.traceN) {
@@ -401,6 +418,104 @@ void onDraw(lv_event_t *e) {
     drawText(dc, ox + b.x + 8, oy + b.y - 16, text, col, LV_OPA_COVER);
   }
 }
+
+// --- details card -----------------------------------------------------------
+
+int findPlane(const char *hex) {
+  for (int i = 0; i < snap.count; ++i)
+    if (!strcmp(snap.planes[i].hex, hex)) return i;
+  return -1;
+}
+
+void invalidateSelected() {
+  const int i = selHex[0] ? findPlane(selHex) : -1;
+  if (i >= 0 && blips[i].shown) invalidate(blips[i].box);
+}
+
+void closeCard() {
+  invalidateSelected();
+  selHex[0] = '\0';
+  core::ui::setHidden(card, true);
+}
+
+void updateCard() {
+  if (!selHex[0]) return;
+  const int i = findPlane(selHex);
+  if (i < 0) {
+    core::ui::setText(cardBody, "no longer received");
+    return;
+  }
+  const adsb::Plane &p = snap.planes[i];
+  core::ui::setText(cardTitle, p.callsign);
+  core::ui::setTextColor(cardTitle, blips[i].color);
+  core::ui::setBorderColor(card, blips[i].color);
+
+  char alt[40];
+  if (p.ground) strlcpy(alt, "on ground", sizeof(alt));
+  else if (!p.hasAlt) strlcpy(alt, "alt unknown", sizeof(alt));
+  else if (p.selAlt) snprintf(alt, sizeof(alt), "%ld ft  sel %ld", static_cast<long>(p.alt), static_cast<long>(p.selAlt));
+  else snprintf(alt, sizeof(alt), "%ld ft", static_cast<long>(p.alt));
+  char spd[40] = "";
+  if (!std::isnan(p.gs)) snprintf(spd, sizeof(spd), "%ld kt", static_cast<long>(lroundf(p.gs)));
+  if (!std::isnan(p.track))
+    snprintf(spd + strlen(spd), sizeof(spd) - strlen(spd), "%strk %ld°", spd[0] ? "   " : "",
+             static_cast<long>(lroundf(p.track)) % 360);
+  float xKm, yKm;
+  projectKm(p.lat, p.lon, xKm, yKm);
+  const float brg = fmodf(atan2f(xKm, yKm) / kDeg + 360.0f, 360.0f);
+  const unsigned long seen = (millis() - p.posMs) / 1000;
+
+  char body[256];
+  snprintf(body, sizeof(body),
+           "%s%s%s%s\n"
+           "%s\n"
+           "V/S %+d fpm\n"
+           "%s\n"
+           "squawk %s%s\n"
+           "%.1f km  %ld° from %s\n"
+           "seen %lus ago  •  %s",
+           p.reg[0] ? p.reg : "no reg", p.type[0] ? "   " : "", p.type, p.military ? "   MIL" : "",
+           alt, p.vs, spd[0] ? spd : "speed unknown", p.squawk[0] ? p.squawk : "-",
+           p.emergency ? "  EMERGENCY" : "", hypotf(xKm, yKm), static_cast<long>(lroundf(brg)) % 360,
+           adsb::kCenterName, seen, p.hex);
+  core::ui::setText(cardBody, body);
+}
+
+void onPress(lv_event_t *) {
+  lv_indev_get_point(lv_indev_get_act(), &pressAt);
+}
+
+void onTap(lv_event_t *) {
+  lv_point_t pt;
+  lv_indev_get_point(lv_indev_get_act(), &pt);
+  if (abs(pt.x - pressAt.x) > kTapMaxMovePx || abs(pt.y - pressAt.y) > kTapMaxMovePx) return;  // a swipe
+  lv_area_t c;
+  lv_obj_get_coords(radar, &c);
+  const int tx = pt.x - c.x1, ty = pt.y - c.y1;
+
+  // Closest aircraft, its square or its label.
+  int best = -1, bestD = kTapRadiusPx * kTapRadiusPx + 1;
+  for (int i = 0; i < snap.count; ++i) {
+    const Blip &b = blips[i];
+    if (!b.shown) continue;
+    const int dx = tx - b.x, dy = ty - b.y;
+    int d = dx * dx + dy * dy;
+    if (tx >= b.x + 6 && tx <= b.x + 8 + kLabelW && abs(dy) <= kLabelH / 2) d = LV_MIN(d, 100);
+    if (d < bestD) { bestD = d; best = i; }
+  }
+  if (best < 0) {
+    if (selHex[0]) closeCard();
+    return;
+  }
+  invalidateSelected();
+  strlcpy(selHex, snap.planes[best].hex, sizeof(selHex));
+  invalidateSelected();
+  updateCard();
+  core::ui::setHidden(card, false);
+  haptics::play(haptics::kTick);
+}
+
+void onCardTap(lv_event_t *) { closeCard(); }
 
 // --- status -----------------------------------------------------------------
 
@@ -437,8 +552,11 @@ void create(lv_obj_t *page) {
   lv_obj_remove_style_all(radar);
   lv_obj_set_size(radar, kSize, kSize);
   lv_obj_center(radar);
-  lv_obj_clear_flag(radar, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
+  lv_obj_clear_flag(radar, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_add_flag(radar, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_add_event_cb(radar, onDraw, LV_EVENT_DRAW_MAIN, nullptr);
+  lv_obj_add_event_cb(radar, onPress, LV_EVENT_PRESSED, nullptr);
+  lv_obj_add_event_cb(radar, onTap, LV_EVENT_CLICKED, nullptr);
 
   infoLabel = lv_label_create(page);
   lv_obj_set_style_text_font(infoLabel, &lv_font_montserrat_14, 0);
@@ -453,6 +571,34 @@ void create(lv_obj_t *page) {
   lv_obj_align(errLabel, LV_ALIGN_TOP_MID, 0, 50);
   lv_obj_add_flag(errLabel, LV_OBJ_FLAG_HIDDEN);
 
+  // Details card, shown when an aircraft is tapped. Tap it to close.
+  card = lv_obj_create(page);
+  lv_obj_remove_style_all(card);
+  lv_obj_set_size(card, 250, LV_SIZE_CONTENT);
+  lv_obj_center(card);
+  lv_obj_set_style_bg_color(card, lv_color_hex(0x0E1512), 0);
+  lv_obj_set_style_bg_opa(card, 240, 0);
+  lv_obj_set_style_border_width(card, 2, 0);
+  lv_obj_set_style_border_color(card, kGreen, 0);
+  lv_obj_set_style_radius(card, 14, 0);
+  lv_obj_set_style_pad_all(card, 12, 0);
+  lv_obj_set_flex_flow(card, LV_FLEX_FLOW_COLUMN);
+  lv_obj_set_style_pad_row(card, 4, 0);
+  lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_event_cb(card, onCardTap, LV_EVENT_CLICKED, nullptr);
+  lv_obj_add_flag(card, LV_OBJ_FLAG_HIDDEN);
+
+  cardTitle = lv_label_create(card);
+  lv_obj_set_style_text_font(cardTitle, &lv_font_montserrat_20, 0);
+  lv_label_set_text(cardTitle, "");
+
+  cardBody = lv_label_create(card);
+  lv_obj_set_style_text_font(cardBody, &lv_font_montserrat_14, 0);
+  lv_obj_set_style_text_color(cardBody, lv_color_hex(0xD8E0DC), 0);
+  lv_obj_set_style_text_line_space(cardBody, 3, 0);
+  lv_label_set_text(cardBody, "");
+
   adsb::begin();
   updateStatus();
 }
@@ -462,7 +608,10 @@ void onShow() {
   placeBlips(true);
 }
 
-void onHide() { adsb::setActive(false); }
+void onHide() {
+  adsb::setActive(false);
+  closeCard();
+}
 
 void tick() {
   const uint32_t now = millis();
@@ -481,6 +630,7 @@ void tick() {
   }
 
   updateStatus();
+  updateCard();
 
   // Store the range once the knob rests.
   if (rangeChangedMs && now - rangeChangedMs > 2000) {

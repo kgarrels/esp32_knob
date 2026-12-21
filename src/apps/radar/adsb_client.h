@@ -22,15 +22,20 @@ constexpr int kMaxPlanes = 160;  // closest ones are kept
 struct Plane {
   char hex[8];
   char callsign[9];   // flight, else registration, else hex
+  char reg[12];       // registration, "" if unknown
+  char type[6];       // ICAO type designator, "" if unknown
+  char squawk[5];
   double lat, lon;
   uint32_t posMs;     // millis() when lat/lon were current
   float track;        // degrees, NAN if unknown
   float gs;           // knots, NAN if unknown
   int32_t alt;        // feet (baro)
   int16_t vs;         // feet/min
+  int32_t selAlt;     // autopilot selected altitude (feet), 0 if unknown
   bool ground;
   bool hasAlt;
   bool emergency;     // squawk 7500/7600/7700
+  bool military;      // dbFlags bit 0
 };
 
 enum class State : uint8_t { Idle, NoWlan, Loading, Ok, Error };

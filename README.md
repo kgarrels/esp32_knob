@@ -45,6 +45,9 @@ WLAN from `secrets.h`).
   (`+`/`-` when climbing/descending) and ground speed, coloured by altitude
   like on ADS-B Exchange. Emergency squawks are red.
 - Trace: the positions of the last 3 min, recorded while the page is shown.
+- Tap an aircraft (or its label) for details: registration, type, altitude
+  and selected altitude, vertical rate, speed, track, squawk, distance and
+  bearing. Tap the card or empty space to close it.
 - Turn the knob to zoom: 1, 2, 5, 10, 20 ... 100 km (saved).
 - Fetches only while the page is shown, every 30 s (adsb.lol allows about
   500 requests a day per IP); positions are dead-reckoned in between.
