@@ -24,8 +24,12 @@ class TunerView {
   void setMode(const char *mode);  // nullptr or "" shows "--"
   void setUnitLine(const char *text);
   void setStatus(const char *text, lv_color_t color);
-  // Signal meter bar, 0..100; negative hides it. `text` e.g. "S7".
-  void setMeter(int value, const char *text);
+  // S-meter: `db` is the signal in dB above S0 (S9 = 54 dB, 6 dB per S
+  // unit); the bar spans S0..S9+30. The text shows the held peak.
+  static constexpr int kS9Db = 54;
+  static constexpr int kMeterFullDb = 84;
+  void setMeter(int db);
+  void hideMeter();
 
   // Ring marker + haptic tick for knob detents.
   void knobFeedback(int32_t detents);
@@ -54,8 +58,8 @@ class TunerView {
   lv_obj_t *meterLabel_ = nullptr;
   int meter_ = -2;
   lv_obj_t *peakMark_ = nullptr;  // peak hold marker on the meter bar
-  float peak_ = 0;                // 0..100, decays toward the reading (tau 5 s)
-  uint32_t peakAt_ = 0;           // millis() of the last peak update
+  int peakDb_ = -1;               // held peak in dB over S0, 1 s, then back to the reading
+  uint32_t peakAt_ = 0;           // millis() when the held peak was set
   int peakPx_ = -1;
   int ringAngle_ = 270;
 

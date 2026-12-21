@@ -77,46 +77,53 @@ void TunerView::setStatus(const char *text, lv_color_t color) {
   ui::setTextColor(statusLabel_, color);
 }
 
-void TunerView::setMeter(int value, const char *text) {
-  if (value > 100) value = 100;
-  if (value < 0) value = -1;
+void TunerView::hideMeter() {
+  peakDb_ = -1;
+  if (meter_ < 0) return;
+  meter_ = -1;
+  peakPx_ = -1;
+  ui::setHidden(meterBar_, true);
+  ui::setHidden(meterLabel_, true);
+}
 
-  // Peak hold: jumps up with the signal, then decays exponentially toward
-  // the current reading with a 5 s time constant.
-  constexpr float kPeakTauMs = 5000.0f;
+void TunerView::setMeter(int db) {
+  if (db < 0) db = 0;
+  if (db > kMeterFullDb) db = kMeterFullDb;
+
+  // Peak hold: jumps up with the signal, stays there for 1 s, then drops to
+  // the current reading and holds the highest level from there on.
+  constexpr uint32_t kPeakHoldMs = 1000;
   const uint32_t now = millis();
-  if (value < 0) {
-    peak_ = 0;
-  } else if (value >= peak_) {
-    peak_ = value;
-  } else {
-    const float dt = static_cast<float>(now - peakAt_);
-    peak_ = value + (peak_ - value) * expf(-dt / kPeakTauMs);
+  if (db >= peakDb_ || now - peakAt_ >= kPeakHoldMs) {
+    peakDb_ = db;
+    peakAt_ = now;
   }
-  peakAt_ = now;
+
+  // Colours: green up to S9, red above (54 of 84 dB).
+  auto color = [](int d) { return lv_palette_main(d > kS9Db ? LV_PALETTE_RED : LV_PALETTE_GREEN); };
+
   const int barW = lv_obj_get_content_width(meterBar_) > 0 ? lv_obj_get_width(meterBar_) : 150;
-  const int px = value < 0 ? -1 : static_cast<int>(peak_ * (barW - 2) / 100.0f + 0.5f);
+  const int px = (peakDb_ * (barW - 2) + kMeterFullDb / 2) / kMeterFullDb;
   if (px != peakPx_) {
     peakPx_ = px;
-    if (px >= 0) lv_obj_set_x(peakMark_, px);
+    lv_obj_set_x(peakMark_, px);
+    ui::setBgColor(peakMark_, color(peakDb_));
+    // The text shows the held peak, S0..S9 in 6 dB steps, then dB over S9.
+    char t[16];
+    if (peakDb_ <= kS9Db) snprintf(t, sizeof(t), "S%d", peakDb_ / 6);
+    else snprintf(t, sizeof(t), "S9+%d", peakDb_ - kS9Db);
+    ui::setText(meterLabel_, t);
   }
-  // Same colour as the bar.
-  if (value >= 0)
-    ui::setBgColor(peakMark_, lv_palette_main(value > 64 ? LV_PALETTE_RED : LV_PALETTE_GREEN));
-  if (value == meter_ && (value < 0 || strcmp(lv_label_get_text(meterLabel_), text) == 0)) return;
+
+  const int value = db * 100 / kMeterFullDb;
+  if (value == meter_) return;
+  if (meter_ < 0) {
+    ui::setHidden(meterBar_, false);
+    ui::setHidden(meterLabel_, false);
+  }
   meter_ = value;
-  if (value < 0) {
-    ui::setHidden(meterBar_, true);
-    ui::setHidden(meterLabel_, true);
-    return;
-  }
-  ui::setHidden(meterBar_, false);
-  ui::setHidden(meterLabel_, false);
   lv_bar_set_value(meterBar_, value, LV_ANIM_OFF);
-  ui::setBgColor(meterBar_,
-                 lv_palette_main(value > 64 ? LV_PALETTE_RED : LV_PALETTE_GREEN),  // > S9 (54 of 84 dB)
-                 LV_PART_INDICATOR);
-  ui::setText(meterLabel_, text ? text : "");
+  ui::setBgColor(meterBar_, color(db), LV_PART_INDICATOR);
 }
 
 void TunerView::knobFeedback(int32_t detents) {

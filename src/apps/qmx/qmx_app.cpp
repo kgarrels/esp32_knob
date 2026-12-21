@@ -34,12 +34,9 @@ void refresh() {
   // S-meter: QMX reports dB; S0..S9 is 6 dB per S unit, then dB over S9.
   if (live && s.smeterDb >= 0 && !s.tx) {
     const int db = s.smeterDb;
-    char t[16];
-    if (db <= 54) snprintf(t, sizeof(t), "S%d", db / 6);
-    else snprintf(t, sizeof(t), "S9+%d", db - 54);
-    view.setMeter(db * 100 / 84, t);  // full scale = S9+30
+    view.setMeter(db);
   } else {
-    view.setMeter(-1, nullptr);
+    view.hideMeter();
   }
 
   char text[160];

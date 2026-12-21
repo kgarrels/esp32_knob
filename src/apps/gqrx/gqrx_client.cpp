@@ -105,36 +105,8 @@ void dropConnection(const char *why) {
   Serial.printf("[gqrx] %s\n", why);
 }
 
-// One poll/step cycle on an open connection. False on I/O error.
-bool service() {
-  String r[2];
-
-  int32_t grid = 1;
-  const int64_t delta = takeHz(grid);
-  if (delta != 0) {
-    int64_t base;
-    {
-      Lock l;
-      base = st.freq;
-    }
-    const int64_t target = snapped(base, delta, grid);
-    char cmd[40];
-    snprintf(cmd, sizeof(cmd), "F %lld\n", static_cast<long long>(target));
-    if (transact(cmd, r, 1) < 0) {
-      finishSteps(false);
-      return false;
-    }
-    const bool ok = r[0] == "RPRT 0";
-    if (ok) {
-      Lock l;
-      st.freq = target;
-      st.synced = true;
-    } else {
-      Serial.printf("[gqrx] F %lld -> %s\n", static_cast<long long>(target), r[0].c_str());
-    }
-    finishSteps(true);  // a rejected frequency is not retried
-  }
-
+// Asks gqrx for its frequency and mode. False on I/O error.
+bool query(String r[2]) {
   if (transact("f\n", r, 1) < 0) return false;
   if (r[0].startsWith("RPRT")) {
     Lock l;
@@ -142,8 +114,7 @@ bool service() {
   } else {
     const int64_t f = strtoll(r[0].c_str(), nullptr, 10);
     Lock l;
-    // A poll racing with new knob steps must not undo them.
-    if (pendingHz == 0) st.freq = f;
+    st.freq = f;  // queued knob steps are applied on top of this
     st.synced = true;
   }
 
@@ -154,6 +125,45 @@ bool service() {
     strlcpy(st.mode, r[0].c_str(), sizeof(st.mode));
     st.passband = r[1].toInt();
   }
+  return true;
+}
+
+// Applies queued knob steps to the frequency gqrx last reported (or, while
+// gqrx refuses to report one, to the stored one). False on I/O error.
+bool sendSteps(String r[2]) {
+  int32_t grid = 1;
+  const int64_t delta = takeHz(grid);
+  if (delta == 0) return true;
+  int64_t base;
+  {
+    Lock l;
+    base = st.freq;
+  }
+  const int64_t target = snapped(base, delta, grid);
+  char cmd[40];
+  snprintf(cmd, sizeof(cmd), "F %lld\n", static_cast<long long>(target));
+  if (transact(cmd, r, 1) < 0) {
+    finishSteps(false);
+    return false;
+  }
+  if (r[0] == "RPRT 0") {
+    Lock l;
+    st.freq = target;
+    st.synced = true;
+  } else {
+    Serial.printf("[gqrx] F %lld -> %s\n", static_cast<long long>(target), r[0].c_str());
+  }
+  finishSteps(true);  // a rejected frequency is not retried
+  return true;
+}
+
+// One poll/step cycle on an open connection. gqrx is always asked for its
+// current state before a step is sent, so the knob never overwrites a
+// frequency changed in gqrx itself. False on I/O error.
+bool service() {
+  String r[2];
+  if (!query(r)) return false;
+  if (!sendSteps(r)) return false;
 
   if (transact("l STRENGTH\n", r, 1) < 0) return false;
   if (!r[0].startsWith("RPRT")) {
@@ -200,6 +210,11 @@ void run(void *) {
         continue;
       }
       client.setNoDelay(true);
+      // Steps turned while disconnected were relative to a frequency gqrx
+      // may no longer have: drop them and start from what gqrx reports.
+      portENTER_CRITICAL(&stepLock);
+      pendingHz = 0;
+      portEXIT_CRITICAL(&stepLock);
       {
         // Until gqrx reports a frequency, steps start from the stored one.
         Lock l;
