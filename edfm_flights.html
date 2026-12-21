@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flights near EDFM</title>
+<style>
+  :root { --bg:#14171c; --panel:#1c2027; --line:#2c323c; --fg:#e6e8eb; --mute:#8b93a1; --acc:#4da3ff; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; background:var(--bg); color:var(--fg);
+    font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  main { max-width: 1500px; margin: 0 auto; padding: 20px; }
+  h1 { font-size:18px; margin:0 0 4px; }
+  .sub { color:var(--mute); font-size:13px; }
+  .controls { display:flex; gap:8px; align-items:center; margin-top:14px; flex-wrap:wrap; }
+  select, button { background:#262b33; color:var(--fg); border:1px solid var(--line); border-radius:5px; padding:6px 9px; font:inherit; }
+  button { cursor:pointer; } button:hover { border-color:var(--acc); }
+  #status { margin:10px 0 14px; font-size:13px; color:var(--mute); }
+  #status.err { color:#ff6b6b; }
+  .tablewrap { overflow-x:auto; background:var(--panel); border:1px solid var(--line); border-radius:8px; }
+  table { width:100%; border-collapse:collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding:7px 10px; text-align:left; border-bottom:1px solid var(--line); white-space:nowrap; }
+  tbody tr:last-child td { border-bottom:0; }
+  th { color:var(--mute); font-weight:500; font-size:11px; text-transform:uppercase; cursor:pointer; user-select:none; }
+  th:hover { color:var(--fg); }
+  td.r, th.r { text-align:right; }
+  tbody tr:hover { background:#262b33; }
+  a { color:var(--fg); text-decoration:none; font-weight:600; } a:hover { color:var(--acc); text-decoration:underline; }
+  .up { color:#7bd389; } .down { color:#ffb15c; }
+  .emerg { color:#ff6b6b; font-weight:700; }
+  .layout { display:grid; grid-template-columns: minmax(300px, 560px) 1fr; gap:16px; align-items:start; }
+  #radar { width:100%; aspect-ratio:1; display:block; background:#06100a; border:1px solid var(--line); border-radius:8px; }
+  tbody tr.hl { background:#1f3326; }
+  @media (max-width: 1000px) { .layout { grid-template-columns: 1fr; } #radar { max-width:560px; margin:0 auto; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Flights within <span id="rlabel">50</span> km of EDFM Mannheim City</h1>
+  <div class="sub">Live data from adsb.lol · click a column header to sort, a callsign to open it on the adsb.lol map</div>
+  <div class="controls">
+    <label>Radius
+      <select id="radius">
+        <option>10</option><option>20</option><option>30</option><option>40</option><option selected>50</option>
+        <option>60</option><option>70</option><option>80</option><option>90</option><option>100</option>
+      </select> km
+    </label>
+    <label>Refresh
+      <select id="interval">
+        <option value="5">5 s</option><option value="10">10 s</option>
+        <option value="15" selected>15 s</option><option value="30">30 s</option><option value="60">60 s</option>
+      </select>
+    </label>
+    <button id="toggle">Pause</button>
+    <button id="now">Refresh now</button>
+  </div>
+  <div id="status">Loading…</div>
+  <div class="layout">
+  <canvas id="radar"></canvas>
+  <div class="tablewrap">
+    <table>
+      <thead><tr>
+        <th data-k="cs">Callsign</th><th data-k="t">Type</th><th data-k="r">Reg</th>
+        <th data-k="alt" class="r">Alt ft</th><th data-k="vs" class="r">V/S fpm</th><th data-k="gs" class="r">GS kt</th>
+        <th data-k="trk" class="r">Track</th><th data-k="d" class="r">Dist km</th><th data-k="brg" class="r">Bearing</th><th data-k="sq" class="r">Squawk</th>
+      </tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+  </div>
+</main>
+
+<script>
+const EDFM = { lat: 49.472778, lon: 8.514167 };  // 49°28'22"N 8°30'51"E
+let RADIUS_KM = Number(localStorage.getItem('edfm_radius')) || 50;
+// adsb.lol has no CORS headers, so edfm_flights.py relays the request at /api
+
+const $ = id => document.getElementById(id);
+$('interval').value = localStorage.getItem('edfm_interval') || '15';
+$('radius').value = String(RADIUS_KM);
+$('rlabel').textContent = RADIUS_KM;
+
+const R = Math.PI / 180;
+function distKm(lat, lon) {
+  const dLat = (lat - EDFM.lat) * R, dLon = (lon - EDFM.lon) * R;
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(EDFM.lat * R) * Math.cos(lat * R) * Math.sin(dLon / 2) ** 2;
+  return 2 * 6371 * Math.asin(Math.sqrt(a));
+}
+function bearing(lat, lon) {
+  const y = Math.sin((lon - EDFM.lon) * R) * Math.cos(lat * R);
+  const x = Math.cos(EDFM.lat * R) * Math.sin(lat * R) - Math.sin(EDFM.lat * R) * Math.cos(lat * R) * Math.cos((lon - EDFM.lon) * R);
+  return (Math.atan2(y, x) / R + 360) % 360;
+}
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const fmt = (v, d = 0) => (v == null ? '–' : v.toFixed(d));
+
+let hoverHex = null, rows = [], sortKey = 'd', sortDir = 1, timer = null, paused = false;
+
+function setStatus(msg, err = false) { $('status').textContent = msg; $('status').className = err ? 'err' : ''; }
+
+async function refresh() {
+  try {
+    const res = await fetch(`api?nm=${Math.ceil(RADIUS_KM / 1.852)}`);   // adsb.lol takes nautical miles
+    if (!res.ok) throw new Error(`HTTP ${res.status} ${await res.text()}`);
+    const data = await res.json();
+    load(data.ac || []);
+    setStatus(`${rows.length} aircraft · updated ${new Date().toLocaleTimeString()}`);
+  } catch (e) {
+    setStatus(location.protocol === 'file:' ? 'Start it with: python3 edfm_flights.py, then open http://127.0.0.1:8050' : `Error: ${e.message}`, true);
+  }
+}
+
+function load(list) {
+  rows = list.filter(a => a.lat != null && a.lon != null).map(a => ({
+    a,
+    hex: a.hex,
+    cs: (a.flight || '').trim() || a.r || a.hex.toUpperCase(),
+    t: a.t || '', r: a.r || '',
+    alt: a.alt_baro === 'ground' ? 0 : a.alt_baro,
+    vs: a.baro_rate ?? a.geom_rate,
+    gs: a.gs, trk: a.track ?? a.true_heading,
+    d: distKm(a.lat, a.lon), brg: bearing(a.lat, a.lon),
+    sq: a.squawk || ''
+  })).filter(x => x.d <= RADIUS_KM);
+  render();
+}
+
+function render() {
+  const sorted = [...rows].sort((x, y) => {
+    const a = x[sortKey], b = y[sortKey];
+    if (a == null || a === '') return 1;
+    if (b == null || b === '') return -1;
+    return (typeof a === 'string' ? a.localeCompare(b) : a - b) * sortDir;
+  });
+  document.querySelectorAll('th').forEach(th => {
+    th.textContent = th.textContent.replace(/ [▲▼]$/, '') + (th.dataset.k === sortKey ? (sortDir > 0 ? ' ▲' : ' ▼') : '');
+  });
+  $('rows').innerHTML = sorted.map(x => `
+    <tr data-hex="${esc(x.hex)}" class="${x.hex === hoverHex ? 'hl' : ''}">
+      <td><a href="https://adsb.lol/?icao=${esc(x.hex)}" target="_blank" rel="noopener">${esc(x.cs)}</a></td>
+      <td>${esc(x.t || '–')}</td><td>${esc(x.r || '–')}</td>
+      <td class="r">${x.a.alt_baro === 'ground' ? 'GND' : fmt(x.alt)}</td>
+      <td class="r ${x.vs > 300 ? 'up' : x.vs < -300 ? 'down' : ''}">${x.vs == null ? '–' : (x.vs > 0 ? '+' : '') + x.vs}</td>
+      <td class="r">${fmt(x.gs)}</td><td class="r">${x.trk == null ? '–' : fmt(x.trk) + '°'}</td>
+      <td class="r">${fmt(x.d, 1)}</td><td class="r">${fmt(x.brg)}°</td>
+      <td class="r ${['7500', '7600', '7700'].includes(x.sq) ? 'emerg' : ''}">${esc(x.sq || '–')}</td>
+    </tr>`).join('') || '<tr><td colspan="10" style="color:var(--mute)">No aircraft in range</td></tr>';
+  document.title = `${rows.length} flights within ${RADIUS_KM} km of EDFM`;
+}
+
+document.querySelector('thead').addEventListener('click', e => {
+  const k = e.target.closest('th')?.dataset.k;
+  if (!k) return;
+  sortDir = k === sortKey ? -sortDir : 1;
+  sortKey = k;
+  render();
+});
+
+// --- radar ---------------------------------------------------------
+const cv = $('radar'), ctx = cv.getContext('2d');
+const SWEEP_S = 4;                       // seconds per revolution
+const GREEN = a => `rgba(80,255,140,${a})`;
+
+$('rows').addEventListener('mouseover', e => { hoverHex = e.target.closest('tr')?.dataset.hex || null; });
+$('rows').addEventListener('mouseleave', () => { hoverHex = null; });
+
+function drawRadar(t) {
+  const dpr = window.devicePixelRatio || 1;
+  const size = cv.clientWidth;
+  if (cv.width !== Math.round(size * dpr)) { cv.width = cv.height = Math.round(size * dpr); }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const c = size / 2, rad = c - 26, k = rad / RADIUS_KM;   // px per km
+  // polar (bearing° from north, km) -> canvas xy
+  const xy = (brg, km) => [c + Math.sin(brg * R) * km * k, c - Math.cos(brg * R) * km * k];
+
+  ctx.clearRect(0, 0, size, size);
+
+  // range rings every 10 km, cross hair, compass ticks
+  ctx.font = '10px ui-monospace, Menlo, monospace';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  // five range rings, whatever the radius
+  for (let i = 1; i <= 5; i++) {
+    const km = RADIUS_KM * i / 5;
+    ctx.strokeStyle = GREEN(i === 5 ? 0.5 : 0.18);
+    ctx.beginPath(); ctx.arc(c, c, km * k, 0, 2 * Math.PI); ctx.stroke();
+    ctx.fillStyle = GREEN(0.45); ctx.fillText(km + '', c + 3 + km * k * Math.SQRT1_2, c - km * k * Math.SQRT1_2 - 6);
+  }
+  ctx.strokeStyle = GREEN(0.12);
+  ctx.beginPath(); ctx.moveTo(c - rad, c); ctx.lineTo(c + rad, c); ctx.moveTo(c, c - rad); ctx.lineTo(c, c + rad); ctx.stroke();
+  for (let b = 0; b < 360; b += 10) {
+    const [x1, y1] = xy(b, RADIUS_KM), [x2, y2] = xy(b, RADIUS_KM * (b % 30 ? 0.97 : 0.94));
+    ctx.strokeStyle = GREEN(0.5); ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+  }
+  ctx.fillStyle = GREEN(0.8); ctx.font = 'bold 12px ui-monospace, Menlo, monospace';
+  [['N', 0], ['E', 90], ['S', 180], ['W', 270]].forEach(([l, b]) => { const [x, y] = xy(b, RADIUS_KM + 7.5); ctx.fillText(l, x, y); });
+
+  // sweep with fading trail
+  const sweep = (t / 1000 / SWEEP_S * 360) % 360;
+  if (ctx.createConicGradient) {
+    const g = ctx.createConicGradient((sweep - 90) * R, c, c);   // conic 0 = east, rotate so it starts at the sweep line
+    g.addColorStop(0, GREEN(0)); g.addColorStop(0.75, GREEN(0)); g.addColorStop(1, GREEN(0.22));
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(c, c, rad, 0, 2 * Math.PI); ctx.fill();
+  }
+  const [sx, sy] = xy(sweep, RADIUS_KM);
+  ctx.strokeStyle = GREEN(0.9); ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(c, c); ctx.lineTo(sx, sy); ctx.stroke(); ctx.lineWidth = 1;
+
+  // EDFM in the centre
+  ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(c, c, 3, 0, 2 * Math.PI); ctx.fill();
+  ctx.fillStyle = GREEN(0.7); ctx.font = '10px ui-monospace, Menlo, monospace'; ctx.textAlign = 'left';
+  ctx.fillText('EDFM', c + 6, c + 9);
+
+  // aircraft: blip glows when the sweep passes, then fades
+  for (const x of rows) {
+    const since = ((sweep - x.brg) % 360 + 360) % 360;        // degrees since the sweep passed
+    const glow = Math.max(0.35, 1 - since / 360);
+    const hl = x.hex === hoverHex;
+    const emerg = ['7500', '7600', '7700'].includes(x.sq);
+    const col = emerg ? `rgba(255,90,90,${glow})` : hl ? `rgba(255,255,255,${Math.max(glow, 0.9)})` : GREEN(glow);
+    const [px, py] = xy(x.brg, x.d);
+    // 1-minute heading vector
+    if (x.trk != null && x.gs) {
+      const vkm = x.gs * 1.852 / 60;
+      const ex = px + Math.sin(x.trk * R) * vkm * k, ey = py - Math.cos(x.trk * R) * vkm * k;
+      ctx.strokeStyle = col; ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(ex, ey); ctx.stroke();
+    }
+    ctx.fillStyle = col;
+    ctx.fillRect(px - 3, py - 3, 6, 6);
+    if (hl) { ctx.strokeStyle = col; ctx.strokeRect(px - 7, py - 7, 14, 14); }
+    // data block: callsign / flight level + climb arrow
+    const fl = x.a.alt_baro === 'ground' ? 'GND' : x.alt != null ? String(Math.round(x.alt / 100)).padStart(3, '0') : '---';
+    const arrow = x.vs > 300 ? '↑' : x.vs < -300 ? '↓' : '';
+    ctx.fillText(x.cs, px + 8, py - 6);
+    ctx.fillText(fl + arrow + (x.gs ? ' ' + Math.round(x.gs) : ''), px + 8, py + 6);
+  }
+  requestAnimationFrame(drawRadar);
+}
+requestAnimationFrame(drawRadar);
+
+function schedule() {
+  clearInterval(timer);
+  if (!paused && !document.hidden) timer = setInterval(refresh, Number($('interval').value) * 1000);
+}
+$('interval').onchange = () => { localStorage.setItem('edfm_interval', $('interval').value); schedule(); };
+$('toggle').onclick = () => { paused = !paused; $('toggle').textContent = paused ? 'Resume' : 'Pause'; if (!paused) refresh(); schedule(); };
+$('now').onclick = refresh;
+$('radius').onchange = () => {
+  RADIUS_KM = Number($('radius').value);
+  localStorage.setItem('edfm_radius', RADIUS_KM);
+  $('rlabel').textContent = RADIUS_KM;
+  rows = []; render(); refresh();
+};
+// stop polling while the tab is hidden
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !paused) refresh(); schedule(); });
+
+refresh(); schedule();
+</script>
+</body>
+</html>

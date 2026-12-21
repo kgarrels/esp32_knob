@@ -7,6 +7,7 @@ ESP32-S3 side. Apps are full-screen pages: **swipe up/down to switch apps**
 
 - **gqrx** - remote tuning dial for [gqrx](https://gqrx.dk) over its remote
   control TCP interface.
+- **radar** - live aircraft around EDFM Mannheim from adsb.lol. See below.
 - **pomodoro** - focus/break timer (default 25/5 min) with a haptic alarm.
 - **hello** - "Hello, world!" example that counts knob detents.
 - **QMX+** - tuning dial for a QRP Labs QMX/QMX+ transceiver over CAT on
@@ -33,6 +34,20 @@ don't report frequency or mode until a client has sent one `F` command. The
 knob then shows the last known frequency in grey with *turn knob to sync*;
 the first detent tunes gqrx to that frequency ± one step, after which it
 follows gqrx normally. The last frequency is saved a few seconds after tuning.
+
+## radar app
+
+Aircraft around EDFM Mannheim City (set in `src/apps/radar/adsb_client.h`),
+north up, from the free [adsb.lol](https://adsb.lol) API (no key, uses the
+WLAN from `secrets.h`).
+
+- Each aircraft: square, 1-minute heading line, callsign, flight level
+  (`+`/`-` when climbing/descending) and ground speed, coloured by altitude
+  like on ADS-B Exchange. Emergency squawks are red.
+- Trace: the positions of the last 3 min, recorded while the page is shown.
+- Turn the knob to zoom: 1, 2, 5, 10, 20 ... 100 km (saved).
+- Fetches only while the page is shown, every 30 s (adsb.lol allows about
+  500 requests a day per IP); positions are dead-reckoned in between.
 
 ## pomodoro app
 
@@ -121,6 +136,7 @@ src/main.cpp           boot sequence, app list (page order)
 src/core/              app interface (app.h), launcher (swipe pager), WLAN,
                        tuner_view (shared radio tuning screen)
 src/apps/gqrx/         gqrx app: UI, remote control client task, settings
+src/apps/radar/        radar app: UI + adsb.lol client task
 src/apps/pomodoro/     pomodoro timer app
 src/apps/hello/        "Hello, world!" example app
 src/apps/qmx/          QMX+ app: UI + CAT client over USB host
